@@ -3,10 +3,12 @@
 //! Title.flac` on releases of more than one medium), and moved into
 //! `slskd.output_dir` (a path with `%{…}` placeholders).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use lofty::config::WriteOptions;
+use lofty::config::{ParseOptions, WriteOptions};
 use lofty::file::TaggedFileExt;
+use lofty::probe::Probe;
 use lofty::tag::{ItemKey, ItemValue, Tag, TagExt, TagItem};
 
 use crate::musicbrainz::{ReleaseInfo, TrackInfo};
@@ -502,12 +504,18 @@ pub fn file(filing: &Filing) -> Result<PathBuf, String> {
         }
     }
     if let Some(aside) = &aside {
-        aside.finish(&target);
+        aside.finish(&target, &moves);
     }
     // Only what newcut asked for was in it; leave it if anything else is.
     let _ = std::fs::remove_dir(&filing.source);
     Ok(target)
 }
+
+/// Cover file extensions (lowercase).
+const COVERS: [&str; 5] = ["jpg", "jpeg", "png", "gif", "webp"];
+/// Lyric file extensions (lowercase): named after their track, as Jellyfin
+/// reads them.
+const LYRICS: [&str; 3] = ["lrc", "elrc", "txt"];
 
 /// The audio files an upgrade replaces, moved into its trash folder (each
 /// album folder's into one named after it).
@@ -516,6 +524,8 @@ struct SetAside {
     dirs: Vec<(PathBuf, PathBuf)>,
     /// Each file: where it was, and where it is.
     moved: Vec<(PathBuf, PathBuf)>,
+    /// Each file's disc and track numbers (where it was), when tagged.
+    numbers: Vec<(PathBuf, (u32, u32))>,
     trash: PathBuf,
 }
 
@@ -524,6 +534,7 @@ impl SetAside {
         let mut aside = Self {
             dirs: Vec::new(),
             moved: Vec::new(),
+            numbers: Vec::new(),
             trash: replacing.trash.clone(),
         };
         for dir in replacing.dirs.iter().filter(|d| d.is_dir()) {
@@ -548,6 +559,9 @@ impl SetAside {
                 return Err(format!("can't create {}: {e}", to.display()));
             }
             for file in files {
+                if let Some(numbers) = numbers(&file) {
+                    aside.numbers.push((file.clone(), numbers));
+                }
                 let into = to.join(file.file_name().unwrap_or_default());
                 if let Err(e) = move_file(&file, &into) {
                     aside.restore();
@@ -577,9 +591,21 @@ impl SetAside {
         let _ = std::fs::remove_dir(&self.trash);
     }
 
-    /// The new album's in `target`: the replaced folders left without audio
-    /// (but `target`) go along with their files, covers and all.
-    fn finish(&self, target: &Path) {
+    /// The new album's in `target` (its files `moved` there, each with its
+    /// track): the replaced folders' covers and lyrics are copied into it,
+    /// and those left without audio (but `target`) go along with their
+    /// files, covers and all.
+    fn finish(&self, target: &Path, moved: &[(PathBuf, PathBuf, &TrackInfo)]) {
+        let stems: HashMap<(u32, u32), String> = moved
+            .iter()
+            .filter_map(|(_, to, track)| {
+                let stem = to.file_stem()?.to_str()?.to_string();
+                Some(((track.disc, track.position), stem))
+            })
+            .collect();
+        for (dir, _) in &self.dirs {
+            self.carry(dir, target, &stems);
+        }
         for (dir, to) in &self.dirs {
             if dir == target || audio_files(dir).is_ok_and(|f| !f.is_empty()) {
                 continue;
@@ -605,6 +631,78 @@ impl SetAside {
             tracing::info!("the files replaced are in {}", self.trash.display());
         }
     }
+
+    /// Replaced folder `dir`'s covers and lyrics, copied into `target`:
+    /// covers by name, and lyrics named after the new track (its name in
+    /// `stems`, by disc and track number) whose place the audio file they
+    /// were named after took, or by name when that isn't known. What's in
+    /// `target` already stays; in `target` itself, lyrics are renamed.
+    fn carry(&self, dir: &Path, target: &Path, stems: &HashMap<(u32, u32), String>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let extension = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map_or_default(str::to_ascii_lowercase);
+            let name = if COVERS.contains(&extension.as_str()) {
+                entry.file_name()
+            } else if LYRICS.contains(&extension.as_str()) {
+                self.numbers
+                    .iter()
+                    .find(|(audio, _)| {
+                        audio.parent() == Some(dir) && audio.file_stem() == path.file_stem()
+                    })
+                    .and_then(|(_, numbers)| stems.get(numbers))
+                    .map_or_else(
+                        || entry.file_name(),
+                        |stem| format!("{stem}.{extension}").into(),
+                    )
+            } else {
+                continue;
+            };
+            let into = target.join(name);
+            if into.exists() {
+                continue;
+            }
+            let result = if dir == target {
+                std::fs::rename(&path, &into)
+            } else {
+                std::fs::copy(&path, &into).map(|_| ())
+            };
+            if let Err(e) = result {
+                tracing::warn!("can't copy {} to {}: {e}", path.display(), into.display());
+            }
+        }
+    }
+}
+
+/// The disc and track numbers `path` is tagged with (disc 1 when it has no
+/// disc), when it has a track number.
+fn numbers(path: &Path) -> Option<(u32, u32)> {
+    let tagged = Probe::open(path)
+        .ok()?
+        .options(
+            ParseOptions::new()
+                .read_properties(false)
+                .read_cover_art(false),
+        )
+        .read()
+        .ok()?;
+    let number = |key: ItemKey| {
+        tagged
+            .tags()
+            .iter()
+            .find_map(|t| t.get_string(key))
+            .and_then(|text| text.split(['/', '-']).next()?.trim().parse().ok())
+    };
+    let track = number(ItemKey::TrackNumber)?;
+    Some((number(ItemKey::DiscNumber).unwrap_or(1), track))
 }
 
 /// The audio files right in `dir`.

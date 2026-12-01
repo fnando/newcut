@@ -168,11 +168,24 @@ fn an_upgrade_sets_the_album_it_replaces_aside() {
     let source = root.join("downloads/newcut/abc");
     audio(&source.join("01.flac"), "flac", &[]);
     audio(&source.join("02.flac"), "flac", &[]);
-    // What you had: MP3s somewhere else, with a cover.
+    // What you had: MP3s somewhere else, with a cover, lyrics, and notes.
     let old = root.join("music/old/Future Nausea [MP3]");
-    audio(&old.join("01 future nausea.mp3"), "mp3", &[]);
-    audio(&old.join("02 good american.mp3"), "mp3", &[]);
+    audio(
+        &old.join("01 future nausea.mp3"),
+        "mp3",
+        &[(ItemKey::TrackNumber, "1")],
+    );
+    audio(
+        &old.join("02 good american.mp3"),
+        "mp3",
+        &[(ItemKey::TrackNumber, "2"), (ItemKey::DiscNumber, "1")],
+    );
     std::fs::write(old.join("cover.jpg"), b"jpg").unwrap();
+    std::fs::write(old.join("Folder.png"), b"png").unwrap();
+    std::fs::write(old.join("01 future nausea.lrc"), b"[00:01.00]one").unwrap();
+    std::fs::write(old.join("02 good american.txt"), b"two").unwrap();
+    std::fs::write(old.join("album.lrc"), b"whose?").unwrap();
+    std::fs::write(old.join("notes.nfo"), b"ripped by x").unwrap();
     let files = vec![
         ("@@x\\Album\\01.flac".to_string(), 1),
         ("@@x\\Album\\02.flac".to_string(), 1),
@@ -200,6 +213,23 @@ fn an_upgrade_sets_the_album_it_replaces_aside() {
     let aside = trash.join("Future Nausea [MP3]");
     assert!(aside.join("01 future nausea.mp3").is_file());
     assert!(aside.join("cover.jpg").is_file());
+    assert!(aside.join("01 future nausea.lrc").is_file());
+    assert!(aside.join("notes.nfo").is_file());
+    // Its covers and lyrics came along: the lyrics named after the new
+    // tracks, when the old ones said which they were.
+    assert_eq!(std::fs::read(album.join("cover.jpg")).unwrap(), b"jpg");
+    assert_eq!(std::fs::read(album.join("Folder.png")).unwrap(), b"png");
+    assert_eq!(
+        std::fs::read(album.join("1. Future Nausea.lrc")).unwrap(),
+        b"[00:01.00]one"
+    );
+    assert_eq!(
+        std::fs::read(album.join("2. Good American.txt")).unwrap(),
+        b"two"
+    );
+    assert_eq!(std::fs::read(album.join("album.lrc")).unwrap(), b"whose?");
+    assert!(!album.join("notes.nfo").exists(), "only covers and lyrics");
+    assert!(!album.join("01 future nausea.lrc").exists());
 }
 
 #[test]
@@ -210,10 +240,21 @@ fn an_upgrade_in_the_same_folder_keeps_the_rest_of_it() {
     audio(&source.join("01.mp3"), "mp3", &[]);
     audio(&source.join("02.mp3"), "mp3", &[]);
     let album = root.join("music/Future Nausea");
-    // The same names: a better MP3.
-    audio(&album.join("1. Future Nausea.mp3"), "mp3", &[]);
-    audio(&album.join("2. Good American.mp3"), "mp3", &[]);
+    // The same names: a better MP3. Lyrics named after a track by an
+    // old name, and by the new one.
+    audio(
+        &album.join("1. Future Nausea.mp3"),
+        "mp3",
+        &[(ItemKey::TrackNumber, "1")],
+    );
+    audio(
+        &album.join("good american.mp3"),
+        "mp3",
+        &[(ItemKey::TrackNumber, "2")],
+    );
     std::fs::write(album.join("cover.jpg"), b"jpg").unwrap();
+    std::fs::write(album.join("1. Future Nausea.lrc"), b"one").unwrap();
+    std::fs::write(album.join("good american.lrc"), b"two").unwrap();
     let files = vec![
         ("@@x\\Album\\01.mp3".to_string(), 1),
         ("@@x\\Album\\02.mp3".to_string(), 1),
@@ -238,7 +279,18 @@ fn an_upgrade_in_the_same_folder_keeps_the_rest_of_it() {
     assert_eq!(file(&filing).unwrap(), album);
     assert!(album.join("1. Future Nausea.mp3").is_file());
     assert!(album.join("cover.jpg").is_file(), "the cover stays");
+    assert_eq!(
+        std::fs::read(album.join("1. Future Nausea.lrc")).unwrap(),
+        b"one"
+    );
+    assert_eq!(
+        std::fs::read(album.join("2. Good American.lrc")).unwrap(),
+        b"two",
+        "renamed after the new track"
+    );
+    assert!(!album.join("good american.lrc").exists());
     assert!(trash.join("Future Nausea/1. Future Nausea.mp3").is_file());
+    assert!(trash.join("Future Nausea/good american.mp3").is_file());
     assert!(!source.exists());
 }
 

@@ -231,9 +231,12 @@ notify = true         # tell you when an album is upgraded
 
 The importer files an upgrade like any other download, but first moves the
 files it replaces into `replaced_dir`, in a folder of their own
-(`20261119-101500-<release group>/<album folder>`). A replaced folder left
-without audio goes there too, with its covers and the rest. If filing fails,
-they're put back. newcut never deletes them: that's up to you. When an
+(`20261119-101500-<release group>/<album folder>`). The replaced folder's
+covers (`.jpg`, `.png`, `.gif`, `.webp`) and lyrics (`.lrc`, `.elrc`, `.txt`)
+are copied into the new album's folder, the lyrics named after the new
+tracks (by the old files' disc and track numbers), so Jellyfin keeps them.
+A replaced folder left without audio goes there too, with its covers and the
+rest. If filing fails, they're put back. newcut never deletes them: that's up to you. When an
 upgrade's download fails, the next run tries another folder, without telling
 you.
 
