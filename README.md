@@ -349,7 +349,9 @@ PUSHOVER_USER_KEY=…
 `/feed.atom` (Feed, in the menu) lists new releases you don't have, newest
 found first; each artist has their own, `/artists/<mbid>/feed.atom` (Feed, on
 their page). Give the address to your feed reader. Feeds don't need the token:
-feed readers can't sign in, and feeds only say what came out.
+feed readers can't sign in, and feeds only say what came out. Behind a
+reverse proxy (Caddy, nginx, …), the feed's own address comes from
+`X-Forwarded-Proto` and `X-Forwarded-Host`, which they set by default.
 
 ### The API
 

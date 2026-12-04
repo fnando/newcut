@@ -382,6 +382,39 @@ async fn ignoring_takes_a_release_out_of_missing_and_the_feed() {
 }
 
 #[tokio::test]
+async fn the_feed_takes_its_address_from_the_proxy() {
+    let s = setup(None);
+    let (_, _, body) = call(&s.web, get("/feed.atom").body(Body::empty()).unwrap()).await;
+    assert!(
+        body.contains(r#"<link rel="self" href="http://127.0.0.1:55460/feed.atom"/>"#),
+        "{body}"
+    );
+    let (_, _, body) = call(
+        &s.web,
+        get("/feed.atom")
+            .header("x-forwarded-proto", "https")
+            .header("x-forwarded-host", "newcut.example.com")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert!(
+        body.contains(r#"<link rel="self" href="https://newcut.example.com/feed.atom"/>"#),
+        "{body}"
+    );
+    assert!(
+        body.contains("<id>https://newcut.example.com/feed.atom</id>"),
+        "{body}"
+    );
+    assert!(
+        body.contains(
+            r#"<link rel="alternate" href="https://newcut.example.com/missing?status=new"/>"#
+        ),
+        "{body}"
+    );
+}
+
+#[tokio::test]
 async fn a_token_guards_everything_but_the_feed() {
     let s = setup(Some(TOKEN));
     let (status, headers, _) = call(&s.web, get("/").body(Body::empty()).unwrap()).await;

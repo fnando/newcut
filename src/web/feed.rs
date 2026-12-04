@@ -56,11 +56,7 @@ async fn feed(
     headers: &HeaderMap,
     artist: Option<String>,
 ) -> Result<Response, WebError> {
-    let host = headers
-        .get(header::HOST)
-        .and_then(|h| h.to_str().ok())
-        .unwrap_or("localhost")
-        .to_string();
+    let base = base(headers);
     let found = web
         .db(move |conn, _, loaded| {
             let name = match &artist {
@@ -113,12 +109,12 @@ async fn feed(
             format!("New releases by {name} that you don't have yet"),
         ),
     };
-    let updated = rows.first().map_or_else(
-        || jiff::Timestamp::UNIX_EPOCH.to_string(),
-        |i| i.updated.clone(),
-    );
+    // Nothing yet: as of now.
+    let updated = rows
+        .first()
+        .map_or_else(|| jiff::Timestamp::now().to_string(), |i| i.updated.clone());
     let body = Feed {
-        base: format!("http://{host}"),
+        base,
         path,
         page,
         title,
@@ -133,4 +129,28 @@ async fn feed(
         body,
     )
         .into_response())
+}
+
+/// Where this feed is reached: behind a proxy (Caddy, nginx, …), its scheme
+/// and host come in `X-Forwarded-Proto` and `X-Forwarded-Host`.
+fn base(headers: &HeaderMap) -> String {
+    let first = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|h| h.to_str().ok())
+            .and_then(|h| h.split(',').next())
+            .map(str::trim)
+            .filter(|h| !h.is_empty())
+            .map(str::to_string)
+    };
+    let scheme = first("x-forwarded-proto").unwrap_or_else(|| "http".into());
+    let host = first("x-forwarded-host")
+        .or_else(|| {
+            headers
+                .get(header::HOST)
+                .and_then(|h| h.to_str().ok())
+                .map(str::to_string)
+        })
+        .unwrap_or_else(|| "localhost".into());
+    format!("{scheme}://{host}")
 }
